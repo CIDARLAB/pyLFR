@@ -535,13 +535,13 @@ def generate_dropx_library() -> MappingLibrary:
 
     library.add_io_entry(chamber)
 
-    # VIA — single-port junction (Nature test_device vias / LFR #MAP "VIA" "storage").
-    # All connections share terminal 1 so a storage node can be a star hub.
-    via_inputs: List[ConnectingOption] = []
-    via_outputs: List[ConnectingOption] = []
-    for _ in range(12):
-        via_inputs.append(ConnectingOption(None, ["1"]))
-        via_outputs.append(ConnectingOption(None, ["1"]))
+    # VIA (Nature test_device vias / LFR #MAP "VIA" "storage") is a body with
+    # a keepout, not a junction: at most one channel in (terminal 1) and one
+    # out (terminal 2, the opposite side), so the flow passes straight through.
+    # A dead-end VIA keeps the centre terminal 1 (fluigi size_vias remaps it).
+    # Use a NODE (zero keepout) where several channels must meet.
+    via_inputs: List[ConnectingOption] = [ConnectingOption(None, ["1"])]
+    via_outputs: List[ConnectingOption] = [ConnectingOption(None, ["2"])]
 
     via = Primitive(
         "VIA",
