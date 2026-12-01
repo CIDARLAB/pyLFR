@@ -31,7 +31,12 @@ def generate_device(
 
     cn_component_mapping: Dict[str, List[str]] = {}
 
-    node_ids = nx.dfs_preorder_nodes(construction_graph)
+    # Construction-node ids (cn_port_1, ...) and graph insertion order come from
+    # set iteration and change with PYTHONHASHSEED, so a DFS over the graph named
+    # port_1 after a different LFR signal on every run. Order the nodes by their
+    # FIG signals instead (FIG order follows the LFR declarations).
+    cn_order = _construction_node_order(construction_graph)
+    node_ids = sorted(construction_graph.nodes, key=cn_order)
     print("Nodes to Traverse:", node_ids)
 
     # Go through the ordered nodes and start creating the components
@@ -91,7 +96,12 @@ def generate_device(
 
     # Go through the edges and connect the components using the inputs and outputs of
     # the primitives
-    for source_cn_id, target_cn_id in construction_graph.edges:
+    # Same stable order for the edges, so channel_N numbering is reproducible.
+    # The stored edge direction is not stable either, so sort by the unordered pair.
+    for source_cn_id, target_cn_id in sorted(
+        construction_graph.edges,
+        key=lambda edge: sorted((cn_order(edge[0]), cn_order(edge[1]))),
+    ):
 
         source_cn = construction_graph.get_construction_node(source_cn_id)
         target_cn = construction_graph.get_construction_node(target_cn_id)
@@ -1390,6 +1400,26 @@ def _strip_channel_type_keys_from_components(device) -> None:
             continue
         for key in _CHANNEL_TYPE_PARAM_KEYS:
             data.pop(key, None)
+
+
+def _construction_node_order(construction_graph: ConstructionGraph):
+    """Sort key for construction nodes that does not depend on hash order.
+
+    Rank each node by the earliest FIG node it covers (FIG order follows the LFR
+    declarations), then by its sorted FIG node names, then by its id.
+    """
+    fig = getattr(construction_graph, "_fig", None)
+    fig_rank = {node: i for i, node in enumerate(fig.nodes)} if fig is not None else {}
+    missing = len(fig_rank)
+
+    def key(node_id):
+        cn = construction_graph.get_construction_node(node_id)
+        subgraph = getattr(cn, "fig_subgraph", None)
+        fig_nodes = list(subgraph.nodes) if subgraph is not None else []
+        ranks = [fig_rank.get(node, missing) for node in fig_nodes]
+        return (min(ranks) if ranks else missing, sorted(map(str, fig_nodes)), str(node_id))
+
+    return key
 
 
 def create_device_connection(
