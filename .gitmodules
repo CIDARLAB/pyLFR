@@ -1,7 +1,7 @@
 [submodule "pymint"]
 	path = pymint
 	url = https://github.com/CIDARLAB/pyMINT
-	branch = master
+	branch = Neptune_2026-related
 [submodule "pyparchmint"]
 	path = pyparchmint
 	url = https://github.com/CIDARLAB/pyparchmint
