@@ -1,7 +1,7 @@
 import os
 import sys
 from pathlib import Path
-from typing import Callable, List, Optional, Union
+from typing import Callable, Dict, List, Optional, Union
 
 from antlr4 import CommonTokenStream, FileStream, ParseTreeWalker
 from parchmint.device import Device
@@ -15,6 +15,7 @@ from lfr.netlistgenerator.mappinglibrary_generator import (
     generate_dropx_library,
     generate_mars_library,
     generate_mlsi_library,
+    register_external_components,
 )
 from lfr.parameters import OUTPUT_DIR, PREPROCESSOR_DUMP_FILE_NAME
 from lfr.postProcessListener import PostProcessListener
@@ -119,6 +120,7 @@ def compile_lfr(
     pre_load: List[str] = [],
     device_callback: Optional[Callable[[Device], None]] = None,
     variant_index: Optional[int] = None,
+    external_components: Optional[Dict[str, List[str]]] = None,
 ) -> int:
     """Standard API to compile a lfr file
 
@@ -143,6 +145,7 @@ def compile_lfr(
         pre_load (List[str], optional): Preload Directory. Defaults to [].
         device_callback (Optional[Callable[[Device], None]], optional): If set, called on each device before writing MINT/JSON (e.g. to apply primitives server dimensions).
         variant_index (Optional[int], optional): If set, only output this variant (0-based). Defaults to None (output all variants).
+        external_components (Optional[Dict[str, List[str]]], optional): User component-library black boxes, entity name -> FLOW terminal labels. An explicit ``#MAP "<entity>" ...`` resolves to that black box instead of falling back to REACTION CHAMBER. Defaults to None.
 
     Raises:
         ValueError: _description_
@@ -223,6 +226,9 @@ def compile_lfr(
             raise ValueError()
         if library is None:
             raise ValueError()
+        registered = register_external_components(library, external_components)
+        if registered:
+            print("Component-library black boxes available to #MAP: {}".format(", ".join(registered)))
         module_name = mapping_listener.currentModule.name
         parameters.CURRENT_MODULE_NAME = module_name
         lfr_stem = Path(input_files[0]).stem if input_files else module_name

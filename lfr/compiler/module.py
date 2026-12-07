@@ -278,6 +278,11 @@ class Module:
         if module_to_import is None:
             raise ReferenceError("module_to_import is set to none")
 
+        if self._instantiate_black_box_header(
+            module_to_import, var_name, io_mapping, instance_params
+        ):
+            return
+
         fig_copy: FluidInteractionGraph = copy.deepcopy(module_to_import.FIG)
 
         # Step 3 - Convert all the flow IO nodes where mappings exist
@@ -391,6 +396,113 @@ class Module:
                 mappingtemplate_copy._constraints = kept
 
             self.mappings.append(mappingtemplate_copy)
+
+    @staticmethod
+    def _black_box_header_parts(module_to_import: Module):
+        """Return ``(io_id, storage_id, mapping)`` if the module is a black-box header.
+
+        A black-box header wraps one component-library part so it can be
+        imported as a single component::
+
+            module TapFork(finput inlet);
+                #MAP "TapFork" "storage"
+                storage body;
+                assign body = inlet;
+            endmodule
+
+        It has exactly one FLOW input, its FIG is that input feeding one
+        storage node, and one explicit storage #MAP names the technology.
+        Anything else returns ``None`` and is flattened as usual.
+        """
+        from lfr.fig.fignode import Storage
+
+        flow_ios = [
+            io
+            for io in module_to_import.io
+            if io.type in (IOType.FLOW_INPUT, IOType.FLOW_OUTPUT)
+        ]
+        if len(flow_ios) != 1 or len(module_to_import.io) != 1:
+            return None
+        io = flow_ios[0]
+        if io.type is not IOType.FLOW_INPUT or len(io.vector_ref) != 1:
+            return None
+        io_id = io.vector_ref[0].ID
+        fig = module_to_import.FIG
+        nodes = list(fig.nodes)
+        if len(nodes) != 2 or io_id not in nodes:
+            return None
+        storage_id = next(node for node in nodes if node != io_id)
+        if not isinstance(fig.get_fignode(storage_id), Storage):
+            return None
+        if list(fig.successors(io_id)) != [storage_id] or list(fig.successors(storage_id)):
+            return None
+        mappings = [
+            m
+            for m in module_to_import.mappings
+            if m.technology_string
+            and len(m.instances) == 1
+            and isinstance(m.instances[0], StorageMapping)
+            and m.instances[0].node.ID == storage_id
+        ]
+        # A storage-only module registers its #MAP template twice (once at the
+        # storage statement, once when the module closes): accept duplicates
+        # of the same mapping, but nothing else.
+        if not mappings or len(mappings) != len(module_to_import.mappings):
+            return None
+        if len({str(m.technology_string).strip().upper() for m in mappings}) != 1:
+            return None
+        return io_id, storage_id, mappings[0]
+
+    def _instantiate_black_box_header(
+        self,
+        module_to_import: Module,
+        var_name: str,
+        io_mapping: Dict[str, str],
+        instance_params: Optional[Dict[str, float]] = None,
+    ) -> bool:
+        """Instantiate a black-box header as one storage node on the bound net.
+
+        Flattening would leave the header's input as an extra FLOW node
+        between the parent net and the storage node; on an uncovered MUX trunk
+        net that changes the MUX covers. Building the storage node directly on
+        the bound net gives the same FIG as writing ``#MAP "<entity>"
+        "storage"`` inline in the parent.
+        """
+        from lfr.fig.fignode import Storage
+
+        parts = self._black_box_header_parts(module_to_import)
+        if parts is None:
+            return False
+        io_id, storage_id, mapping = parts
+        here_id = io_mapping.get(io_id)
+        if here_id is None:
+            raise ValueError(
+                "`{}` ({}) must bind its input `{}`".format(
+                    var_name, module_to_import.name, io_id
+                )
+            )
+        here_node = self.FIG.get_fignode(here_id)
+        node = Storage(self.__generate_instance_node_name(storage_id, var_name))
+        self.FIG.add_fignode(node)
+        self.FIG.connect_fignodes(here_node, node)
+
+        mapping_copy = copy.deepcopy(mapping)
+        mapping_copy.instances[0].node = node
+        if instance_params:
+            from lfr.postprocessor.constraints import PerformanceConstraint
+
+            kept = [
+                c
+                for c in mapping_copy.constraints
+                if getattr(c, "key", None) not in instance_params
+            ]
+            for key, value in instance_params.items():
+                perf = PerformanceConstraint()
+                perf.add_target_value(str(key), float(value))
+                kept.append(perf)
+            mapping_copy._constraints = kept
+        self.mappings.append(mapping_copy)
+        return True
 
     def _infer_diy_side_role(self, here_node: FIGNode) -> str:
         """Infer whether a bound net feeds the DIY box (input) or leaves it (output)."""

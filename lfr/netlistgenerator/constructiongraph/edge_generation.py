@@ -19,6 +19,31 @@ def _cn_mint(cn: ConstructionNode) -> str:
     return str(getattr(primitive, "mint", "") or "").upper()
 
 
+def _cn_primitive(cn: ConstructionNode):
+    primitive = getattr(cn, "_primitive", None)
+    if primitive is None:
+        try:
+            primitive = cn.primitive
+        except Exception:
+            return None
+    return primitive
+
+
+def _is_trunk_tap(cn: ConstructionNode) -> bool:
+    """A dead-end tap that hangs off one end of a MUX/YTREE/TREE trunk.
+
+    A VIA, or a one-terminal component-library black box (``#MAP "<entity>"
+    "storage"`` on a dead-end net, registered by
+    ``register_external_components``).
+    """
+    if _cn_mint(cn) in _TRUNK_TAP_MINTS:
+        return True
+    primitive = _cn_primitive(cn)
+    return bool(getattr(primitive, "external_black_box", False)) and (
+        len(getattr(primitive, "external_terminal_labels", []) or []) == 1
+    )
+
+
 def _share_tree_hub(
     source_cn: ConstructionNode,
     target_cn: ConstructionNode,
@@ -328,8 +353,9 @@ def _via_already_on_tree(
     tree_cn: ConstructionNode,
     construction_graph: ConstructionGraph,
 ) -> bool:
-    """A VIA tap hangs off one trunk end, not both MUX/YTREE/TREE hubs."""
-    if _cn_mint(tap_cn) not in _TRUNK_TAP_MINTS:
+    """A trunk tap (VIA or one-terminal black box) hangs off one trunk end,
+    not both MUX/YTREE/TREE hubs."""
+    if not _is_trunk_tap(tap_cn):
         return False
     if _cn_mint(tree_cn) not in _TREE_HUB_MINTS:
         return False

@@ -1,4 +1,4 @@
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from lfr import parameters as lfr_parameters
 from lfr.fig.interaction import InteractionType
@@ -448,6 +448,52 @@ def generate_mars_library() -> MappingLibrary:
     _add_default_connection_primitives(library)
 
     return library
+
+
+def register_external_components(
+    library: MappingLibrary, external_components: Optional[Dict[str, List[str]]]
+) -> List[str]:
+    """Register user component-library black boxes as explicit-only primitives.
+
+    ``external_components`` maps an entity name (the component-library JSON
+    stem, e.g. ``TapFork``) to its FLOW terminal labels. Each entity becomes a
+    primitive that ``#MAP "<entity>" "storage"`` (or another explicit #MAP)
+    can resolve, instead of falling back to REACTION CHAMBER.
+
+    The primitives go into the library index only (``add_entry``), not the
+    storage / IO / operator lists, so automatic matching never picks a user
+    black box for an ordinary net. Built-in primitives with the same name win.
+
+    Returns the entity names that were registered.
+    """
+    registered: List[str] = []
+    for entity, labels in sorted((external_components or {}).items()):
+        name = str(entity or "").strip()
+        if not name or library.has_primitive(name):
+            continue
+        terminal_labels = [str(label) for label in labels if str(label)]
+        if not terminal_labels:
+            continue
+        mint = name.upper()
+        primitive = Primitive(
+            mint,
+            PrimitiveType.COMPONENT,
+            "{{\n            v1: {}\n        }}".format(mint),
+            False,
+            False,
+            [ConnectingOption(None, [label]) for label in terminal_labels],
+            [ConnectingOption(None, [label]) for label in terminal_labels],
+            None,
+            None,
+            None,
+        )
+        # Read by edge generation: a one-terminal black box is a dead-end tap
+        # (like a VIA) and hangs off one end of a MUX/TREE trunk only.
+        primitive.external_black_box = True
+        primitive.external_terminal_labels = list(dict.fromkeys(terminal_labels))
+        library.add_entry(primitive)
+        registered.append(mint)
+    return registered
 
 
 def generate_dropx_library() -> MappingLibrary:
