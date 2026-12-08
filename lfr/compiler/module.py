@@ -399,7 +399,7 @@ class Module:
 
     @staticmethod
     def _black_box_header_parts(module_to_import: Module):
-        """Return ``(io_id, storage_id, mapping)`` if the module is a black-box header.
+        """Return ``(io_id, storage_id, mapping, is_source)`` if the module is a black-box header.
 
         A black-box header wraps one component-library part so it can be
         imported as a single component::
@@ -412,6 +412,13 @@ class Module:
 
         It has exactly one FLOW input, its FIG is that input feeding one
         storage node, and one explicit storage #MAP names the technology.
+
+        A part that *drives* its net (for example ``YTreeInlet2``, whose inlet
+        holes are inside the part) uses the source form instead: one FLOW
+        output fed by the storage node (``assign outlet = body;``). Its
+        instance drives the bound net, so a DIYcomponent side bound to that
+        net reads it as an input.
+
         Anything else returns ``None`` and is flattened as usual.
         """
         from lfr.fig.fignode import Storage
@@ -424,8 +431,9 @@ class Module:
         if len(flow_ios) != 1 or len(module_to_import.io) != 1:
             return None
         io = flow_ios[0]
-        if io.type is not IOType.FLOW_INPUT or len(io.vector_ref) != 1:
+        if len(io.vector_ref) != 1:
             return None
+        is_source = io.type is IOType.FLOW_OUTPUT
         io_id = io.vector_ref[0].ID
         fig = module_to_import.FIG
         nodes = list(fig.nodes)
@@ -434,7 +442,10 @@ class Module:
         storage_id = next(node for node in nodes if node != io_id)
         if not isinstance(fig.get_fignode(storage_id), Storage):
             return None
-        if list(fig.successors(io_id)) != [storage_id] or list(fig.successors(storage_id)):
+        if is_source:
+            if list(fig.successors(storage_id)) != [io_id] or list(fig.successors(io_id)):
+                return None
+        elif list(fig.successors(io_id)) != [storage_id] or list(fig.successors(storage_id)):
             return None
         mappings = [
             m
@@ -451,7 +462,7 @@ class Module:
             return None
         if len({str(m.technology_string).strip().upper() for m in mappings}) != 1:
             return None
-        return io_id, storage_id, mappings[0]
+        return io_id, storage_id, mappings[0], is_source
 
     def _instantiate_black_box_header(
         self,
@@ -473,18 +484,21 @@ class Module:
         parts = self._black_box_header_parts(module_to_import)
         if parts is None:
             return False
-        io_id, storage_id, mapping = parts
+        io_id, storage_id, mapping, is_source = parts
         here_id = io_mapping.get(io_id)
         if here_id is None:
             raise ValueError(
-                "`{}` ({}) must bind its input `{}`".format(
-                    var_name, module_to_import.name, io_id
+                "`{}` ({}) must bind its {} `{}`".format(
+                    var_name, module_to_import.name, "output" if is_source else "input", io_id
                 )
             )
         here_node = self.FIG.get_fignode(here_id)
         node = Storage(self.__generate_instance_node_name(storage_id, var_name))
         self.FIG.add_fignode(node)
-        self.FIG.connect_fignodes(here_node, node)
+        if is_source:
+            self.FIG.connect_fignodes(node, here_node)
+        else:
+            self.FIG.connect_fignodes(here_node, node)
 
         mapping_copy = copy.deepcopy(mapping)
         mapping_copy.instances[0].node = node
