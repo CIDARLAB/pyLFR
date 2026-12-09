@@ -6,6 +6,19 @@ from lfr.compiler.module import DROPLET_GENERATOR_PORTS, DIY_SIDES, Module
 from lfr.distBlockListener import DistBlockListener
 
 
+def _is_four_side_module(module: Module) -> bool:
+    """DIYcomponent-style module: ports exactly up/right/down/left.
+
+    DIYcomponent and mip_biosensor are named; any other module with exactly
+    these four ports (e.g. a component-library junction header such as
+    CrossJunction) takes the same side-binding path, so its sides map to
+    terminals 1..4 and unused sides may be None.
+    """
+    if module.name in ("DIYcomponent", "mip_biosensor"):
+        return True
+    return sorted(io.id for io in module.io) == sorted(DIY_SIDES)
+
+
 class ModuleInstanceListener(DistBlockListener):
     def __init__(self) -> None:
         super().__init__()
@@ -43,7 +56,7 @@ class ModuleInstanceListener(DistBlockListener):
         self._instance_params = {}
         self._diy_sides_seen = set()
         # Same four-side DIY path as DIYcomponent (mip_biosensor is a named stand-in).
-        if module_to_import.name in ("DIYcomponent", "mip_biosensor"):
+        if _is_four_side_module(module_to_import):
             self._diy_side_bindings = {side: None for side in DIY_SIDES}
         else:
             self._diy_side_bindings = None
@@ -75,8 +88,7 @@ class ModuleInstanceListener(DistBlockListener):
         # DIYcomponent and named DIY stand-ins (e.g. mip_biosensor) share the
         # four-side up/right/down/left + None interface and #(length/width) params.
         if (
-            type_id in ("DIYcomponent", "mip_biosensor")
-            and self._diy_side_bindings is not None
+            self._diy_side_bindings is not None
             and self._module_to_import is not None
         ):
             missing = [s for s in DIY_SIDES if s not in self._diy_sides_seen]
